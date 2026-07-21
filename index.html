@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>내 손안의 AI 스캐너 🤖</title>
+
+  <!-- 구글 AI 라이브러리 불러오기 (건드리지 않아도 돼요!) -->
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest/dist/teachablemachine-image.min.js"></script>
+
+  <style>
+    /* 1. 배경 화면 꾸미기 */
+    body {
+      background: linear-gradient(135deg, #a8edd9, #fed6e3);
+      font-family: 'Malgun Gothic', sans-serif;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+      margin: 0;
+    }
+
+    /* 2. 스마트폰 외관 프레임 */
+    .phone-body {
+      width: 320px;
+      height: 640px;
+      background-color: #222;
+      border-radius: 40px;
+      box-shadow: 0 15px 35px rgba(0, 0, 0, 0.2);
+      padding: 12px;
+      box-sizing: border-box;
+      position: relative;
+    }
+
+    /* 3. 스마트폰 상단 구멍(노치/스피커) */
+    .phone-speaker {
+      width: 80px;
+      height: 12px;
+      background-color: #222;
+      border-bottom-left-radius: 8px;
+      border-bottom-right-radius: 8px;
+      position: absolute;
+      top: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 10;
+    }
+
+    /* 4. 스마트폰 내부 액정 화면 */
+    .phone-screen {
+      width: 100%;
+      height: 100%;
+      background-color: #fdfdfd;
+      border-radius: 28px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 30px 15px 15px 15px;
+      box-sizing: border-box;
+    }
+
+    /* 제목 및 문구 */
+    h2 {
+      margin: 10px 0 2px 0;
+      color: #333;
+      font-size: 18px;
+    }
+
+    p {
+      margin: 0 0 15px 0;
+      color: #777;
+      font-size: 12px;
+    }
+
+    /* 카메라 박스 */
+    #webcam-box {
+      width: 220px;
+      height: 220px;
+      background-color: #eee;
+      border-radius: 20px;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      overflow: hidden;
+      border: 3px solid #6c5ce7;
+      box-shadow: 0 5px 15px rgba(108, 92, 231, 0.2);
+    }
+
+    #webcam-box canvas {
+      width: 100% !important;
+      height: 100% !important;
+    }
+
+    /* 시작하기 버튼 */
+    .start-btn {
+      margin-top: 15px;
+      background-color: #6c5ce7;
+      color: white;
+      border: none;
+      padding: 12px 24px;
+      border-radius: 25px;
+      font-size: 14px;
+      font-weight: bold;
+      cursor: pointer;
+      box-shadow: 0 4px 10px rgba(108, 92, 231, 0.3);
+      transition: transform 0.1s;
+    }
+
+    .start-btn:active {
+      transform: scale(0.95);
+    }
+
+    /* 결과 출력 창 */
+    #result-box {
+      width: 100%;
+      margin-top: 15px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    /* 결과 개별 카드의 막대 그래프 */
+    .result-card {
+      background-color: #f1f2f6;
+      padding: 8px 12px;
+      border-radius: 12px;
+    }
+
+    .result-info {
+      display: flex;
+      justify-content: space-between;
+      font-size: 13px;
+      font-weight: bold;
+      color: #2f3542;
+      margin-bottom: 5px;
+    }
+
+    .bar-bg {
+      width: 100%;
+      height: 10px;
+      background-color: #dfe4ea;
+      border-radius: 5px;
+      overflow: hidden;
+    }
+
+    .bar-fill {
+      height: 100%;
+      background-color: #ff4757;
+      width: 0%;
+      border-radius: 5px;
+      transition: width 0.2s;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 스마트폰 박스 시작 -->
+  <div class="phone-body">
+    <div class="phone-speaker"></div>
+
+    <div class="phone-screen">
+      <h2>📸 AI 카메라 돋보기</h2>
+      <p>버튼을 누르고 물건을 보여줘!</p>
+
+      <!-- 웹캠 화면 나오는 곳 -->
+      <div id="webcam-box">
+        <span id="guide-text" style="color: #aaa; font-size: 12px;">카메라 대기 중...</span>
+      </div>
+
+      <!-- 시작 버튼 -->
+      <button class="start-btn" onclick="startAI()">시작하기 🚀</button>
+
+      <!-- AI 인식 결과 나오는 곳 -->
+      <div id="result-box"></div>
+    </div>
+  </div>
+  <!-- 스마트폰 박스 끝 -->
+
+  <script>
+    // ⚠️ [중요] 아래 "YOUR_MODEL_ID" 부분을 본인의 티처블 머신 주소로 꼭 바꾸세요!
+    // 예시: "https://teachablemachine.withgoogle.com/models/a1b2c3d4/"
+    const MODEL_URL =" https://teachablemachine.withgoogle.com/models/7JUNKycbp/";
+
+    let model, webcam, resultBox, maxPredictions;
+
+    async function startAI() {
+      // 1. 글씨 지우기
+      document.getElementById("guide-text").style.display = "none";
+
+      const modelPath = MODEL_URL + "model.json";
+      const metadataPath = MODEL_URL + "metadata.json";
+
+      // 2. AI 모델 불러오기
+      model = await tmImage.load(modelPath, metadataPath);
+      maxPredictions = model.getTotalClasses();
+
+      // 3. 카메라(웹캠) 켜기
+      const flip = true; // 좌우 반전
+      webcam = new tmImage.Webcam(220, 220, flip);
+      await webcam.setup();
+      await webcam.play();
+      window.requestAnimationFrame(updateFrame);
+
+      // 4. 화면에 카메라 붙이기
+      const webcamBox = document.getElementById("webcam-box");
+      webcamBox.innerHTML = "";
+      webcamBox.appendChild(webcam.canvas);
+
+      // 5. 결과창 틀 만들기
+      resultBox = document.getElementById("result-box");
+      resultBox.innerHTML = "";
+      for (let i = 0; i < maxPredictions; i++) {
+        const card = document.createElement("div");
+        card.className = "result-card";
+        card.innerHTML = `
+          <div class="result-info">
+            <span class="name">-</span>
+            <span class="percent">0%</span>
+          </div>
+          <div class="bar-bg">
+            <div class="bar-fill"></div>
+          </div>
+        `;
+        resultBox.appendChild(card);
+      }
+    }
+
+    // 비디오 화면 계속 업데이트하기
+    async function updateFrame() {
+      webcam.update();
+      await predict();
+      window.requestAnimationFrame(updateFrame);
+    }
+
+    // AI가 카메라 화면을 계속 분석하기
+    async function predict() {
+      const prediction = await model.predict(webcam.canvas);
+
+      for (let i = 0; i < maxPredictions; i++) {
+        const className = prediction[i].className;
+        const probability = (prediction[i].probability * 100).toFixed(0);
+
+        const card = resultBox.childNodes[i];
+        card.querySelector(".name").innerText = className;
+        card.querySelector(".percent").innerText = probability + "%";
+        card.querySelector(".bar-fill").style.width = probability + "%";
+      }
+    }
+  </script>
+</body>
+</html>
